@@ -453,6 +453,7 @@ export async function rollbackProvisionedWorktrees(
       await execFilePromise('git', ['worktree', 'remove', '--force', result.worktreePath], {
         cwd: result.repoRoot,
         encoding: 'utf-8',
+        timeout: 30_000,
       });
     } catch (err: unknown) {
       const stderr = ((err as Record<string, unknown>).stderr as string ?? '').trim();
@@ -472,6 +473,7 @@ export async function rollbackProvisionedWorktrees(
       await execFilePromise('git', ['branch', '-D', result.branchName], {
         cwd: result.repoRoot,
         encoding: 'utf-8',
+        timeout: 15_000,
       });
     } catch (err: unknown) {
       if (branchExists(result.repoRoot, result.branchName)) {

@@ -200,7 +200,7 @@ export function sleepFractionalSeconds(
 
 async function runTmuxAsync(args: string[]): Promise<{ok: true; stdout: string} | {ok: false; stderr: string}> {
   try {
-    const { stdout } = await execFileAsync('tmux', args, { encoding: 'utf-8' });
+    const { stdout } = await execFileAsync('tmux', args, { encoding: 'utf-8', timeout: 10_000 });
     return { ok: true, stdout: (stdout || '').trim() };
   } catch (error: unknown) {
     const err = error as { stderr?: string; message?: string };

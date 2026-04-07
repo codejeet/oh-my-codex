@@ -252,12 +252,22 @@ interface WorkerShutdownMergeReport {
   mergeDetail: string;
 }
 
-function runCommand(command: string, args: string[], cwd: string): CommandResult {
+function runCommand(command: string, args: string[], cwd: string, options: { timeout?: number } = {}): CommandResult {
+  const timeout = options.timeout ?? 30_000;
   const result = spawnSync(command, args, {
     cwd,
     encoding: 'utf-8',
-      windowsHide: true,
-    });
+    windowsHide: true,
+    timeout,
+  });
+  if (result.signal === 'SIGTERM' || result.signal === 'SIGKILL') {
+    return {
+      ok: false,
+      stdout: (result.stdout || '').trim(),
+      stderr: `command timed out after ${timeout}ms: ${command} ${args.join(' ')}`,
+      exitCode: result.status,
+    };
+  }
   return {
     ok: result.status === 0,
     stdout: (result.stdout || '').trim(),
