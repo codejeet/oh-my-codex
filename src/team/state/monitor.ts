@@ -2,6 +2,31 @@ import { existsSync } from 'fs';
 import { readFile } from 'fs/promises';
 import { performance } from 'perf_hooks';
 
+function resolveWorkerStaleTimeoutMs(): number {
+  const raw = Number.parseInt(process.env.OMX_TEAM_WORKER_STALE_MS ?? '', 10);
+  if (Number.isFinite(raw) && raw >= 60_000 && raw <= 24 * 60 * 60_000) {
+    return raw;
+  }
+  return 30 * 60_000;
+}
+
+function parseActivityIsoMs(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim();
+  if (!normalized) return null;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function resolveWorkerLastActivityMs(status: Record<string, unknown>, heartbeat: Record<string, unknown>): number | null {
+  const candidates = [
+    parseActivityIsoMs(heartbeat?.last_turn_at),
+    parseActivityIsoMs(status?.updated_at),
+  ].filter((value): value is number => Number.isFinite(value as number));
+  if (candidates.length === 0) return null;
+  return Math.max(...candidates);
+}
+
 export interface TeamSummary {
   teamName: string;
   workerCount: number;
@@ -139,6 +164,8 @@ export async function getTeamSummary(deps: MonitorDeps): Promise<TeamSummary | n
   const workerSummaries: TeamSummary['workers'] = [];
   const nonReportingWorkers: string[] = [];
   const nextSnapshot: TeamSummarySnapshot = { workerTurnCountByName: {}, workerTaskByName: {} };
+  const staleWorkerTimeoutMs = resolveWorkerStaleTimeoutMs();
+  const nowMs = Date.now();
 
   const workerPollStartMs = performance.now();
   const workerSignals = await Promise.all(
@@ -170,8 +197,17 @@ export async function getTeamSummary(deps: MonitorDeps): Promise<TeamSummary | n
         ? Math.max(0, hb.turn_count - prevTurnCount)
         : 0;
 
-    if (alive && status.state === 'working' && turnsWithoutProgress > 5) {
-      nonReportingWorkers.push(worker.name);
+    if (alive && status.state === 'working' && currentTask && (currentTask.status === 'pending' || currentTask.status === 'in_progress')) {
+      const lastActivityMs = resolveWorkerLastActivityMs(
+        status as unknown as Record<string, unknown>,
+        (hb ?? {}) as unknown as Record<string, unknown>,
+      );
+      if (lastActivityMs !== null) {
+        const staleForMs = nowMs - lastActivityMs;
+        if (staleForMs >= staleWorkerTimeoutMs) {
+          nonReportingWorkers.push(worker.name);
+        }
+      }
     }
 
     workerSummaries.push({ name: worker.name, alive, lastTurnAt, turnsWithoutProgress });

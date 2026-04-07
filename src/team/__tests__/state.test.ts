@@ -1789,11 +1789,26 @@ exit 1
       assert.equal(firstW1?.turnsWithoutProgress, 0);
 
       // Subsequent turns without task status progress should show delta.
+      // Use a stale timestamp 31 minutes in the past to trigger time-based stale detection.
+      const staleTimestamp = new Date(Date.now() - 31 * 60_000).toISOString();
       await updateWorkerHeartbeat(
         'team-11',
         'worker-1',
-        { pid: 123, last_turn_at: new Date().toISOString(), turn_count: 12, alive: true },
+        { pid: 123, last_turn_at: staleTimestamp, turn_count: 12, alive: true },
         cwd
+      );
+      // Write status with stale updated_at to ensure time-based detection triggers
+      await writeAtomic(
+        statusPath,
+        JSON.stringify(
+          {
+            state: 'working',
+            current_task_id: t1.id,
+            updated_at: staleTimestamp,
+          },
+          null,
+          2
+        )
       );
 
       const second = await getTeamSummary('team-11', cwd);

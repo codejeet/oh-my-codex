@@ -29,9 +29,9 @@ export interface NudgeConfig {
 }
 
 export const DEFAULT_NUDGE_CONFIG: NudgeConfig = {
-  delayMs: 30_000,
+  delayMs: 30 * 60_000,
   maxCount: 3,
-  message: 'Next: read your inbox/mailbox, continue your assigned task now, and if blocked send the leader a concrete status update.',
+  message: 'Runtime idle timeout reached. Re-check your inbox/mailbox, then continue or send a concrete blocker update to the leader.',
 };
 
 // ---------------------------------------------------------------------------

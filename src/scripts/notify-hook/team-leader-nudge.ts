@@ -11,7 +11,7 @@ import { readJsonIfExists, getScopedStateDirsForCurrentSession } from './state-i
 import { runProcess } from './process-runner.js';
 import { logTmuxHookEvent } from './log.js';
 import { evaluatePaneInjectionReadiness, sendPaneInput } from './team-tmux-guard.js';
-import { DEFAULT_MARKER } from '../tmux-hook-engine.js';
+import { DEFAULT_MARKER, buildCapturePaneArgv, paneHasActiveTask, paneIsBootstrapping } from '../tmux-hook-engine.js';
 import { isLeaderRuntimeStale } from '../../team/leader-activity.js';
 const LEADER_PANE_MISSING_NO_INJECTION_REASON = 'leader_pane_missing_no_injection';
 const LEADER_PANE_SHELL_NO_INJECTION_REASON = 'leader_pane_shell_no_injection';
@@ -26,9 +26,9 @@ const ACK_LIKE_PATTERNS = [
 export function resolveLeaderNudgeIntervalMs() {
   const raw = safeString(process.env.OMX_TEAM_LEADER_NUDGE_MS || '');
   const parsed = asNumber(raw);
-  // Default: 30 seconds for stale-leader follow-up. Guard against spam.
+  // Default: 30 minutes for stale-leader follow-up. Guard against spam.
   if (parsed !== null && parsed >= 10_000 && parsed <= 30 * 60_000) return parsed;
-  return 30_000;
+  return 30 * 60_000;
 }
 
 export function resolveLeaderAllIdleNudgeCooldownMs() {
@@ -42,26 +42,69 @@ export function resolveLeaderAllIdleNudgeCooldownMs() {
 export function resolveLeaderStalenessThresholdMs() {
   const raw = safeString(process.env.OMX_TEAM_LEADER_STALE_MS || '');
   const parsed = asNumber(raw);
-  // Default: 3 minutes. Guard against unreasonable values.
+  // Default: 30 minutes. Guard against unreasonable values.
   if (parsed !== null && parsed >= 10_000 && parsed <= 30 * 60_000) return parsed;
-  return 180_000;
+  return 30 * 60_000;
 }
 
 export function resolveFallbackProgressStallThresholdMs() {
   const raw = safeString(process.env.OMX_TEAM_PROGRESS_STALL_MS || '');
   const parsed = asNumber(raw);
   // Fallback-only threshold used when worker turn-count signals are unavailable.
-  // Default: 2 minutes. Guard against unreasonable values.
+  // Default: 30 minutes. Guard against unreasonable values.
   if (parsed !== null && parsed >= 10_000 && parsed <= 60 * 60_000) return parsed;
-  return 120_000;
+  return 30 * 60_000;
 }
 
 export function resolveWorkerTurnStallThresholdMs() {
   const raw = safeString(process.env.OMX_TEAM_WORKER_TURN_STALL_MS || '');
   const parsed = asNumber(raw);
-  // Default: 30 seconds. Guard against unreasonable values.
+  // Default: 30 minutes. Guard against unreasonable values.
   if (parsed !== null && parsed >= 10_000 && parsed <= 10 * 60_000) return parsed;
-  return 30_000;
+  return 30 * 60_000;
+}
+
+export function resolveWorkerPaneBusyStallThresholdMs() {
+  const raw = safeString(process.env.OMX_TEAM_WORKER_PANE_BUSY_STALL_MS || '');
+  const parsed = asNumber(raw);
+  if (parsed !== null && parsed >= 30_000 && parsed <= 60 * 60_000) return parsed;
+  return 30 * 60_000;
+}
+
+export function paneCaptureShowsBusyWork(captured: string | null | undefined): boolean {
+  if (!captured) return false;
+  const normalized = captured.trim();
+  if (!normalized) return false;
+  return paneIsBootstrapping(normalized) || paneHasActiveTask(normalized);
+}
+
+export function computeTeamProgressStalled({
+  workRemaining,
+  panesAlive,
+  allWorkersIdle,
+  progressChanged,
+  stalledForMs,
+  stallThresholdMs,
+  hasBusyWorkerPane,
+  busyPaneStallThresholdMs,
+}: {
+  workRemaining: boolean;
+  panesAlive: boolean;
+  allWorkersIdle: boolean;
+  progressChanged: boolean;
+  stalledForMs: number;
+  stallThresholdMs: number;
+  hasBusyWorkerPane: boolean;
+  busyPaneStallThresholdMs: number;
+}): boolean {
+  const effectiveThreshold = hasBusyWorkerPane ? busyPaneStallThresholdMs : stallThresholdMs;
+  return (
+    workRemaining
+    && panesAlive
+    && !allWorkersIdle
+    && !progressChanged
+    && stalledForMs >= effectiveThreshold
+  );
 }
 
 function buildStatusCheckReminder(teamName) {

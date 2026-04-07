@@ -280,6 +280,31 @@ function runGitCommand(repoRoot: string, args: string[], cwd: string = repoRoot)
   return runCommand('git', args, cwd);
 }
 
+function resolveWorkerStaleTimeoutMs(): number {
+  const raw = Number.parseInt(process.env.OMX_TEAM_WORKER_STALE_MS ?? '', 10);
+  if (Number.isFinite(raw) && raw >= 60_000 && raw <= 24 * 60 * 60_000) {
+    return raw;
+  }
+  return 30 * 60_000;
+}
+
+function parseActivityIsoMs(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim();
+  if (!normalized) return null;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function resolveWorkerLastActivityMs(status: Record<string, unknown>, heartbeat: Record<string, unknown>): number | null {
+  const candidates = [
+    parseActivityIsoMs(heartbeat?.last_turn_at),
+    parseActivityIsoMs(status?.updated_at),
+  ].filter((value): value is number => Number.isFinite(value as number));
+  if (candidates.length === 0) return null;
+  return Math.max(...candidates);
+}
+
 function getWorktreeDiffText(worktreePath: string): string {
   const staged = runGitCommand(worktreePath, ['diff', '--cached', '--stat', '--patch'], worktreePath);
   if (staged.ok && staged.stdout) return staged.stdout;
@@ -1825,6 +1850,8 @@ export async function monitorTeam(teamName: string, cwd: string): Promise<TeamSn
   const deadWorkers: string[] = [];
   const nonReportingWorkers: string[] = [];
   const recommendations: string[] = [];
+  const staleWorkerTimeoutMs = resolveWorkerStaleTimeoutMs();
+  const nowMs = Date.now();
 
   const workerScanStartMs = performance.now();
   const workerSignals = await Promise.all(
@@ -1875,9 +1902,18 @@ export async function monitorTeam(teamName: string, cwd: string): Promise<TeamSn
       }
     }
 
-    if (alive && turnsWithoutProgress > 5) {
-      nonReportingWorkers.push(w.name);
-      recommendations.push(`Send reminder to non-reporting ${w.name}`);
+    if (alive && status.state === 'working' && currentTask && (currentTask.status === 'pending' || currentTask.status === 'in_progress')) {
+      const lastActivityMs = resolveWorkerLastActivityMs(
+        status as unknown as Record<string, unknown>,
+        (heartbeat ?? {}) as unknown as Record<string, unknown>,
+      );
+      if (lastActivityMs !== null) {
+        const staleForMs = nowMs - lastActivityMs;
+        if (staleForMs >= staleWorkerTimeoutMs) {
+          nonReportingWorkers.push(w.name);
+          recommendations.push(`Send reminder to non-reporting ${w.name}`);
+        }
+      }
     }
   }
 
